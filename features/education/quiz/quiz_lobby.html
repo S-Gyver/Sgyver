@@ -15,7 +15,7 @@
 
     <!-- Supabase SDK & Custom Theme -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="../../../assets/js/supabaseClient.js"></script>
+    <script src="../../../assets/js/supabaseClient.js?v=20261211"></script>
     <link rel="stylesheet" href="quiz_lobby.css">
 </head>
 
@@ -176,6 +176,33 @@
                         </select>
                         <div class="text-subtle small mt-1 font-kanit" style="font-size: 0.73rem;">
                             เกณฑ์ตัดสินในผลคะแนน
+                        </div>
+                    </div>
+
+                    <!-- 5. เลือกห้องเรียนที่จะเข้าสอบ (Classroom Roster Mode) -->
+                    <div class="col-12 pt-2 border-top border-secondary border-opacity-25">
+                        <div class="row g-2 align-items-center">
+                            <div class="col-12 col-md-4">
+                                <label class="form-label text-white small fw-bold mb-0 d-flex align-items-center gap-2">
+                                    <i class="bi bi-people-fill text-info"></i>
+                                    <span>เลือกห้องเรียนที่จะเข้าสอบ</span>
+                                    <span id="setting-classroom-count-badge" class="badge bg-info-subtle text-info border border-info-subtle font-mono">สอบทั่วไป</span>
+                                </label>
+                                <div class="text-subtle" style="font-size: 0.72rem;">
+                                    เลือกห้องเรียนเพื่อให้นักเรียนแตะเลือกรูปและชื่อตัวเองตอนสแกนเข้าสอบ (ล็อกชื่อซ้ำอัตโนมัติ)
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-8">
+                                <div class="input-group input-group-sm">
+                                    <span class="input-group-text bg-dark border-secondary text-info"><i class="bi bi-mortarboard-fill"></i></span>
+                                    <select id="setting-classroom-select" class="form-select bg-dark text-white border-secondary fw-bold" onchange="onLobbySettingsChange()">
+                                        <option value="">-- สอบทั่วไป (ให้นักเรียนพิมพ์ชื่อเอง) --</option>
+                                    </select>
+                                    <button type="button" class="btn btn-outline-info" onclick="loadAvailableClassroomsForLobby(true)" title="โหลดรายชื่อห้องเรียนใหม่">
+                                        <i class="bi bi-arrow-clockwise"></i>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>

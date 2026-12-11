@@ -232,8 +232,204 @@ function parseUrlParams() {
 
         const nameInput = document.getElementById('join-name-input');
         if (nameInput) nameInput.focus();
+
+        loadClassroomRosterForPin(roomPin);
     }
 }
+
+// ====================================================
+// 🏫 โหมดเลือกชื่อและรูปจากห้องเรียน (Classroom Roster Picker)
+// ====================================================
+let isClassroomRosterMode = false;
+let selectedRosterStudent = null;
+let rosterPollTimer = null;
+let currentRosterPin = '';
+let cachedClassroomRosterList = [];
+
+function stopRosterPolling() {
+    if (rosterPollTimer) {
+        clearInterval(rosterPollTimer);
+        rosterPollTimer = null;
+    }
+}
+
+let pinInputDebounce = null;
+function onStudentPinInput(val) {
+    const cleanPin = String(val || '').trim();
+    clearTimeout(pinInputDebounce);
+    if (cleanPin.length >= 4) {
+        pinInputDebounce = setTimeout(() => {
+            loadClassroomRosterForPin(cleanPin);
+        }, 350);
+    } else {
+        resetClassroomRosterUI();
+    }
+}
+window.onStudentPinInput = onStudentPinInput;
+
+function resetClassroomRosterUI() {
+    isClassroomRosterMode = false;
+    selectedRosterStudent = null;
+    currentRosterPin = '';
+    cachedClassroomRosterList = [];
+    stopRosterPolling();
+    document.getElementById('classroom-roster-section')?.classList.add('d-none');
+    document.getElementById('manual-join-fields')?.classList.remove('d-none');
+    const hint = document.getElementById('roster-selected-hint');
+    if (hint) hint.classList.add('d-none');
+}
+
+function isRosterStudentTaken(student, players) {
+    if (!Array.isArray(players) || players.length === 0) return false;
+    const sKey = String(student.key || student.user_id || '').trim().toLowerCase();
+    const sName = String(student.name || '').trim().toLowerCase();
+    const sNick = String(student.nickname || '').trim().toLowerCase();
+    return players.some(p => {
+        const pKey = String(p.rosterKey || '').trim().toLowerCase();
+        const pName = String(p.name || '').trim().toLowerCase();
+        if (sKey && pKey && sKey === pKey) return true;
+        if (sName && pName && sName === pName) return true;
+        if (sNick && pName && sNick === pName) return true;
+        return false;
+    });
+}
+
+async function loadClassroomRosterForPin(pin, silent = false) {
+    if (!pin || pin.length < 4) return;
+    const joinView = document.getElementById('view-student-join');
+    if (joinView && joinView.classList.contains('d-none')) {
+        stopRosterPolling();
+        return;
+    }
+
+    const lobby = await fetchLobbyData(pin);
+    if (!lobby) {
+        if (!silent) resetClassroomRosterUI();
+        return;
+    }
+
+    const settings = lobby.quiz_settings || {};
+    const classroomId = settings.classroomId || '';
+    const classroomName = settings.classroomName || 'ห้องเรียน';
+
+    if (!classroomId) {
+        resetClassroomRosterUI();
+        return;
+    }
+
+    // ดึงรายชื่อนักเรียนล่าสุดจากตาราง classrooms บน Supabase (fallback เป็น snapshot ใน quiz_settings)
+    let roster = Array.isArray(settings.classroomRoster) ? settings.classroomRoster : [];
+    if (window.supabaseClient) {
+        try {
+            const { data: clsData, error: clsErr } = await window.supabaseClient
+                .from('classrooms')
+                .select('id, class_name, students')
+                .eq('id', classroomId)
+                .maybeSingle();
+            if (!clsErr && clsData && Array.isArray(clsData.students) && clsData.students.length > 0) {
+                roster = clsData.students.map((s, idx) => ({
+                    key: s.user_id || s.email || s.name || `stu_${idx}`,
+                    user_id: s.user_id || '',
+                    name: s.name || s.nickname || `นักเรียน ${idx + 1}`,
+                    nickname: s.nickname || s.name || '',
+                    image: s.image || s.avatar_url || ''
+                }));
+            }
+        } catch (_) {}
+    }
+
+    if (!roster || roster.length === 0) {
+        resetClassroomRosterUI();
+        return;
+    }
+
+    isClassroomRosterMode = true;
+    currentRosterPin = pin;
+    cachedClassroomRosterList = roster;
+
+    const sectionEl = document.getElementById('classroom-roster-section');
+    const manualEl = document.getElementById('manual-join-fields');
+    const badgeEl = document.getElementById('roster-classroom-badge');
+    const roomInput = document.getElementById('join-room-input');
+
+    if (sectionEl) sectionEl.classList.remove('d-none');
+    if (manualEl) manualEl.classList.add('d-none');
+    if (badgeEl) badgeEl.textContent = `🏫 ${classroomName} (${roster.length} คน)`;
+    if (roomInput) roomInput.value = classroomName;
+
+    renderClassroomRosterGrid(roster, lobby.players || []);
+
+    if (!rosterPollTimer) {
+        rosterPollTimer = setInterval(() => {
+            if (currentRosterPin) loadClassroomRosterForPin(currentRosterPin, true);
+        }, 3000);
+    }
+}
+
+function renderClassroomRosterGrid(roster, players) {
+    const grid = document.getElementById('classroom-roster-grid');
+    if (!grid) return;
+
+    // หากคนที่เราเลือกค้างไว้เพิ่งถูกเพื่อนเลือกตัดหน้า ให้เคลียร์การเลือกออก
+    if (selectedRosterStudent && isRosterStudentTaken(selectedRosterStudent, players)) {
+        selectedRosterStudent = null;
+        const hint = document.getElementById('roster-selected-hint');
+        if (hint) hint.classList.add('d-none');
+    }
+
+    grid.innerHTML = roster.map((stu, idx) => {
+        const taken = isRosterStudentTaken(stu, players);
+        const isSel = !taken && selectedRosterStudent && selectedRosterStudent.key === stu.key;
+        const avatarHtml = stu.image
+            ? `<img src="${escapeHtml(stu.image)}" alt="${escapeHtml(stu.name)}" class="roster-avatar">`
+            : `<div class="roster-avatar">${escapeHtml((stu.nickname || stu.name || 'S').charAt(0).toUpperCase())}</div>`;
+
+        return `
+            <button type="button"
+                class="roster-student-card ${taken ? 'is-taken' : ''} ${isSel ? 'is-selected' : ''}"
+                ${taken ? 'disabled' : `onclick="selectRosterStudent(${idx})"`}>
+                ${avatarHtml}
+                <div class="overflow-hidden flex-grow-1">
+                    <div class="fw-bold text-white text-truncate" style="font-size: 0.9rem;">${escapeHtml(stu.nickname || stu.name)}</div>
+                    ${stu.name && stu.name !== stu.nickname ? `<div class="small text-subtle text-truncate" style="font-size: 0.72rem;">${escapeHtml(stu.name)}</div>` : ''}
+                    ${taken
+                        ? `<span class="roster-taken-pill"><i class="bi bi-lock-fill me-1"></i>มีคนเลือกไปแล้ว</span>`
+                        : (isSel ? `<span class="badge bg-success mt-1" style="font-size: 0.68rem;"><i class="bi bi-check-circle-fill me-1"></i>เลือกคนนี้</span>` : '')}
+                </div>
+            </button>
+        `;
+    }).join('');
+}
+
+function selectRosterStudent(idx) {
+    const stu = cachedClassroomRosterList[idx];
+    if (!stu) return;
+    selectedRosterStudent = stu;
+
+    const nameInput = document.getElementById('join-name-input');
+    if (nameInput) nameInput.value = stu.name || stu.nickname || '';
+
+    const hint = document.getElementById('roster-selected-hint');
+    if (hint) {
+        hint.classList.remove('d-none');
+        hint.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i>เลือกผู้เข้าสอบ: <span class="text-white">${escapeHtml(stu.name || stu.nickname)}</span>`;
+    }
+
+    // อัปเดตไฮไลต์การ์ดทันที
+    const cards = document.querySelectorAll('#classroom-roster-grid .roster-student-card');
+    cards.forEach((el, i) => {
+        if (!el.classList.contains('is-taken')) {
+            el.classList.toggle('is-selected', i === idx);
+        }
+    });
+}
+window.selectRosterStudent = selectRosterStudent;
+
+function refreshClassroomRosterUI() {
+    const pinVal = document.getElementById('join-pin-input')?.value?.trim() || currentRosterPin;
+    if (pinVal) loadClassroomRosterForPin(pinVal, false);
+}
+window.refreshClassroomRosterUI = refreshClassroomRosterUI;
 
 /**
  * 🚪 เข้าร่วมห้องสอบ
@@ -251,6 +447,10 @@ async function joinLiveLobby() {
         CyberSwal?.fire({ icon: 'warning', title: 'กรุณากรอกรหัส PIN', text: 'โปรดกรอกรหัส PIN 4 หลักเพื่อเข้าห้องสอบ' });
         return;
     }
+    if (isClassroomRosterMode && !selectedRosterStudent) {
+        CyberSwal?.fire({ icon: 'warning', title: 'กรุณาเลือกชื่อของตัวเอง', text: 'โปรดแตะเลือกรูปและชื่อของตัวเองจากรายชื่อห้องเรียนก่อนเข้าห้องสอบ' });
+        return;
+    }
     if (!name) {
         CyberSwal?.fire({ icon: 'warning', title: 'กรุณากรอกชื่อ', text: 'โปรดระบุชื่อ - นามสกุล หรือชื่อเล่นของผู้เข้าสอบ' });
         return;
@@ -260,7 +460,9 @@ async function joinLiveLobby() {
     studentProfile = {
         id: 'std_' + Math.random().toString(36).substr(2, 8),
         name: name,
-        room: room
+        room: room,
+        avatar: selectedRosterStudent?.image || '',
+        rosterKey: selectedRosterStudent?.key || ''
     };
 
     // Verify lobby exists
@@ -366,6 +568,30 @@ async function joinLiveLobby() {
         return;
     }
 
+    // 🛡️ เช็กซ้ำแบบเรียลไทม์: ในโหมดเลือกชื่อจากห้องเรียน ห้ามเลือกชื่อที่มีคนเข้าห้องไปแล้ว
+    if (isClassroomRosterMode && selectedRosterStudent) {
+        const alreadyInRoom = (currentLobby.players || []).find(p => {
+            const pKey = String(p.rosterKey || '').trim().toLowerCase();
+            const sKey = String(selectedRosterStudent.key || '').trim().toLowerCase();
+            const pName = String(p.name || '').trim().toLowerCase();
+            const sName = String(selectedRosterStudent.name || '').trim().toLowerCase();
+            const match = (sKey && pKey && sKey === pKey) || (sName && pName && sName === pName);
+            return match && p.status !== 'SUBMITTED';
+        });
+        if (alreadyInRoom) {
+            selectedRosterStudent = null;
+            renderClassroomRosterGrid(cachedClassroomRosterList, currentLobby.players || []);
+            CyberSwal?.fire({
+                icon: 'error',
+                title: 'มีคนเลือกชื่อนี้ไปแล้ว!',
+                text: `ชื่อ "${name}" ถูกเลือกเข้าห้องสอบไปแล้ว กรุณาเลือกชื่อของตัวเองครับ`
+            });
+            return;
+        }
+    }
+
+    stopRosterPolling();
+
     // Register student to players list
     if (!currentLobby.players) currentLobby.players = [];
     const exists = currentLobby.players.find(p => p.name === studentProfile.name && p.room === studentProfile.room);
@@ -374,6 +600,8 @@ async function joinLiveLobby() {
             id: studentProfile.id,
             name: studentProfile.name,
             room: studentProfile.room,
+            avatar: studentProfile.avatar || '',
+            rosterKey: studentProfile.rosterKey || '',
             status: 'WAITING'
         });
 

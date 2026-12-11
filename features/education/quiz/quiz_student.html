@@ -16,9 +16,78 @@
 
     <!-- Supabase SDK & Custom CSS -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="../../../assets/js/supabaseClient.js"></script>
+    <script src="../../../assets/js/supabaseClient.js?v=20261211"></script>
     <link rel="stylesheet" href="quiz.css">
     <link rel="stylesheet" href="quiz_lobby.css">
+    <style>
+        .roster-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+            max-height: 360px;
+            overflow-y: auto;
+            padding: 4px;
+        }
+        @media (max-width: 480px) {
+            .roster-grid { grid-template-columns: 1fr; }
+        }
+        .roster-student-card {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 14px;
+            background: rgba(30, 41, 59, 0.85);
+            border: 1.5px solid rgba(148, 163, 184, 0.25);
+            color: #f8fafc;
+            text-align: left;
+            cursor: pointer;
+            transition: all 0.18s ease;
+            position: relative;
+        }
+        .roster-student-card:hover:not(.is-taken) {
+            border-color: #ec4899;
+            background: rgba(236, 72, 153, 0.14);
+            transform: translateY(-2px);
+        }
+        .roster-student-card.is-selected {
+            border-color: #22c55e;
+            background: rgba(34, 197, 94, 0.18);
+            box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25);
+        }
+        .roster-student-card.is-taken {
+            opacity: 0.52;
+            cursor: not-allowed;
+            border-color: rgba(239, 68, 68, 0.4);
+            background: rgba(15, 23, 42, 0.7);
+            filter: grayscale(0.45);
+        }
+        .roster-avatar {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            object-fit: cover;
+            flex-shrink: 0;
+            border: 2px solid rgba(255, 255, 255, 0.25);
+            background: #1e293b;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            color: #fff;
+        }
+        .roster-taken-pill {
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: rgba(239, 68, 68, 0.22);
+            color: #fca5a5;
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            display: inline-block;
+            margin-top: 2px;
+        }
+    </style>
 </head>
 <body class="py-3 py-md-4">
 
@@ -57,23 +126,41 @@
             <h3 class="text-white fw-bold mb-2">เข้าร่วมห้องสอบสด</h3>
             <p class="text-subtle small mb-4">ระบบป้องกันการลอกข้อสอบแบบสุ่มชุดคำถามรายบุคคล (Anti-Cheating)</p>
 
-            <div class="text-start mx-auto" style="max-width: 450px;">
+            <div class="text-start mx-auto" style="max-width: 560px;">
                 <div class="mb-3">
                     <label class="form-label text-subtle small fw-bold">รหัสห้องสอบ (PIN 4 หลัก) <span class="text-danger">*</span></label>
-                    <input type="text" id="join-pin-input" class="form-control form-control-cyber form-control-lg text-center font-mono fs-3 fw-bold" placeholder="เช่น 4892" maxlength="6">
+                    <input type="text" id="join-pin-input" class="form-control form-control-cyber form-control-lg text-center font-mono fs-3 fw-bold" placeholder="เช่น 4892" maxlength="6" oninput="onStudentPinInput(this.value)">
                 </div>
 
-                <div class="mb-3">
-                    <label class="form-label text-subtle small fw-bold">ชื่อ - นามสกุล หรือชื่อเล่น <span class="text-danger">*</span></label>
-                    <input type="text" id="join-name-input" class="form-control form-control-cyber" placeholder="เช่น ด.ช. ธีรภัทร หรือ ธีร์">
+                <!-- 🏫 โหมดเลือกชื่อจากห้องเรียน (แสดงอัตโนมัติเมื่อครูเลือกห้องเรียนสอบ) -->
+                <div id="classroom-roster-section" class="mb-3 d-none">
+                    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                        <div>
+                            <span class="badge bg-info text-dark fw-bold me-1" id="roster-classroom-badge">ห้องเรียน</span>
+                            <span class="small text-subtle">แตะเลือกรูปและชื่อของตัวเอง</span>
+                        </div>
+                        <button type="button" class="btn btn-outline-info btn-sm py-0 px-2" style="font-size: 0.75rem;" onclick="refreshClassroomRosterUI()">
+                            <i class="bi bi-arrow-clockwise me-1"></i>อัปเดตสถานะ
+                        </button>
+                    </div>
+                    <div id="classroom-roster-grid" class="roster-grid"></div>
+                    <div id="roster-selected-hint" class="small text-success fw-bold mt-2 d-none"></div>
                 </div>
 
-                <div class="mb-4">
-                    <label class="form-label text-subtle small fw-bold">ห้องเรียน / เลขที่ (ถ้ามี)</label>
-                    <input type="text" id="join-room-input" class="form-control form-control-cyber" placeholder="เช่น ม.3/1 เลขที่ 12">
+                <!-- ✍️ โหมดพิมพ์ชื่อเอง (แสดงเมื่อไม่ได้เลือกห้องเรียน) -->
+                <div id="manual-join-fields">
+                    <div class="mb-3">
+                        <label class="form-label text-subtle small fw-bold">ชื่อ - นามสกุล หรือชื่อเล่น <span class="text-danger">*</span></label>
+                        <input type="text" id="join-name-input" class="form-control form-control-cyber" placeholder="เช่น ด.ช. ธีรภัทร หรือ ธีร์">
+                    </div>
+
+                    <div class="mb-4">
+                        <label class="form-label text-subtle small fw-bold">ห้องเรียน / เลขที่ (ถ้ามี)</label>
+                        <input type="text" id="join-room-input" class="form-control form-control-cyber" placeholder="เช่น ม.3/1 เลขที่ 12">
+                    </div>
                 </div>
 
-                <button class="btn btn-quiz-glow btn-lg w-100 py-3 fw-bold" onclick="joinLiveLobby()">
+                <button id="btn-join-live-lobby" class="btn btn-quiz-glow btn-lg w-100 py-3 fw-bold" onclick="joinLiveLobby()">
                     <i class="bi bi-box-arrow-in-right me-2"></i>เข้าสู่ห้องรอสอบ
                 </button>
             </div>

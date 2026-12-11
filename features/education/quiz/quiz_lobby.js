@@ -107,6 +107,85 @@ async function loadQuizData(quizId) {
 
     populateSettingsInputs();
     updateLobbySettingsUI();
+    loadAvailableClassroomsForLobby();
+}
+
+let availableClassroomsList = [];
+
+async function loadAvailableClassroomsForLobby(showFeedback = false) {
+    const selectEl = document.getElementById('setting-classroom-select');
+    const badgeEl = document.getElementById('setting-classroom-count-badge');
+    if (!selectEl) return;
+
+    let list = [];
+    if (window.supabaseClient) {
+        try {
+            const { data, error } = await window.supabaseClient
+                .from('classrooms')
+                .select('id, class_name, room_code, students')
+                .order('created_at', { ascending: false })
+                .limit(50);
+            if (!error && Array.isArray(data)) {
+                list = data;
+            }
+        } catch (e) {
+            console.warn('Could not load classrooms for quiz lobby:', e);
+        }
+    }
+
+    // Fallback to cached classrooms if Supabase returned empty
+    if (list.length === 0) {
+        try {
+            const raw = localStorage.getItem('gyver_cached_classrooms_list');
+            const parsed = raw ? JSON.parse(raw) : [];
+            if (Array.isArray(parsed)) list = parsed;
+        } catch (_) {}
+    }
+
+    availableClassroomsList = list;
+    const prevValue = selectEl.value || currentQuiz?.settings?.classroomId || '';
+
+    selectEl.innerHTML = '<option value="">-- สอบทั่วไป (ให้นักเรียนพิมพ์ชื่อเอง) --</option>';
+    list.forEach(cls => {
+        const stuCount = Array.isArray(cls.students) ? cls.students.length : 0;
+        const opt = document.createElement('option');
+        opt.value = cls.id;
+        opt.textContent = `${cls.class_name || 'ห้องเรียน'} (รหัส ${cls.room_code || '-'} • ${stuCount} คน)`;
+        selectEl.appendChild(opt);
+    });
+
+    if (prevValue && list.some(c => String(c.id) === String(prevValue))) {
+        selectEl.value = prevValue;
+    }
+
+    updateClassroomBadgeUI();
+    if (showFeedback && typeof CyberSwal !== 'undefined' && CyberSwal) {
+        CyberSwal.fire({
+            toast: true,
+            position: 'top-end',
+            icon: 'success',
+            title: `โหลดรายชื่อห้องเรียนแล้ว (${list.length} ห้อง)`,
+            showConfirmButton: false,
+            timer: 1800
+        });
+    }
+}
+window.loadAvailableClassroomsForLobby = loadAvailableClassroomsForLobby;
+
+function updateClassroomBadgeUI() {
+    const selectEl = document.getElementById('setting-classroom-select');
+    const badgeEl = document.getElementById('setting-classroom-count-badge');
+    if (!selectEl || !badgeEl) return;
+    const selectedId = selectEl.value;
+    if (!selectedId) {
+        badgeEl.className = 'badge bg-secondary-subtle text-light border border-secondary font-mono';
+        badgeEl.textContent = 'สอบทั่วไป';
+        return;
+    }
+    const cls = availableClassroomsList.find(c => String(c.id) === String(selectedId));
+    const count = Array.isArray(cls?.students) ? cls.students.length : 0;
+    badgeEl.className = 'badge bg-info text-dark font-mono fw-bold';
+    badgeEl.textContent = `${cls?.class_name || 'ห้องเรียน'} (${count} คน)`;
 }
 
 function populateSettingsInputs() {
@@ -199,6 +278,31 @@ function onLobbySettingsChange() {
     currentQuiz.settings.poolCount = poolCount;
     currentQuiz.settings.timeLimit = timeLimit;
     currentQuiz.settings.passingScore = passingScore;
+
+    // Classroom roster selection
+    const classroomSelect = document.getElementById('setting-classroom-select');
+    const selectedClassId = classroomSelect ? classroomSelect.value : '';
+    if (selectedClassId) {
+        const cls = availableClassroomsList.find(c => String(c.id) === String(selectedClassId));
+        currentQuiz.settings.classroomId = selectedClassId;
+        currentQuiz.settings.classroomName = cls?.class_name || '';
+        currentQuiz.settings.classroomCode = cls?.room_code || '';
+        currentQuiz.settings.classroomRoster = Array.isArray(cls?.students)
+            ? cls.students.map((s, idx) => ({
+                key: s.user_id || s.email || s.name || `stu_${idx}`,
+                user_id: s.user_id || '',
+                name: s.name || s.nickname || `นักเรียน ${idx + 1}`,
+                nickname: s.nickname || s.name || '',
+                image: s.image || s.avatar_url || ''
+            }))
+            : [];
+    } else {
+        currentQuiz.settings.classroomId = '';
+        currentQuiz.settings.classroomName = '';
+        currentQuiz.settings.classroomCode = '';
+        currentQuiz.settings.classroomRoster = [];
+    }
+    updateClassroomBadgeUI();
 
     // Regenerate variants
     currentQuiz.variants = autoGenerate20Variants(currentQuiz.questions, poolCount, variantCount);
@@ -706,8 +810,10 @@ function renderWaitingLobbyUI(force = false) {
     grid.innerHTML = players.map(p => `
         <div class="col-6 col-md-4 col-xl-3" id="player-card-${escapeHtml(p.id || p.name)}">
             <div class="student-lobby-card d-flex align-items-center gap-3 position-relative">
-                <div class="student-avatar flex-shrink-0">
-                    ${escapeHtml((p.name || 'S').charAt(0).toUpperCase())}
+                <div class="student-avatar flex-shrink-0" style="overflow: hidden;">
+                    ${p.avatar
+                        ? `<img src="${escapeHtml(p.avatar)}" alt="${escapeHtml(p.name)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`
+                        : escapeHtml((p.name || 'S').charAt(0).toUpperCase())}
                 </div>
                 <div class="text-truncate flex-grow-1 pe-3">
                     <div class="fw-bold text-white text-truncate">${escapeHtml(p.name)}</div>
