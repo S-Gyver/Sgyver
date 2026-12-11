@@ -1,4 +1,4 @@
-﻿/**
+/**
  * ====================================================
  * 🎯 Gyver Quiz - Live Lobby Teacher Controller
  * ====================================================
@@ -143,7 +143,10 @@ async function loadAvailableClassroomsForLobby(showFeedback = false) {
     }
 
     availableClassroomsList = list;
-    const prevValue = selectEl.value || currentQuiz?.settings?.classroomId || '';
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlClassId = urlParams.get('classId') || '';
+    const urlAssignId = urlParams.get('assignId') || '';
+    const prevValue = selectEl.value || urlClassId || currentQuiz?.settings?.classroomId || '';
 
     selectEl.innerHTML = '<option value="">-- สอบทั่วไป (ให้นักเรียนพิมพ์ชื่อเอง) --</option>';
     list.forEach(cls => {
@@ -156,6 +159,29 @@ async function loadAvailableClassroomsForLobby(showFeedback = false) {
 
     if (prevValue && list.some(c => String(c.id) === String(prevValue))) {
         selectEl.value = prevValue;
+        // หากเข้ามาจากหน้าสั่งสอบในห้องเรียน ให้บันทึกห้อง + assignId ลง quiz_settings และซิงก์ขึ้น Supabase ทันที
+        if (urlClassId && currentQuiz) {
+            const cls = list.find(c => String(c.id) === String(prevValue));
+            if (!currentQuiz.settings) currentQuiz.settings = {};
+            currentQuiz.settings.classroomId = prevValue;
+            currentQuiz.settings.classroomName = cls?.class_name || '';
+            currentQuiz.settings.classroomCode = cls?.room_code || '';
+            currentQuiz.settings.assignId = urlAssignId || currentQuiz.settings.assignId || '';
+            currentQuiz.settings.classroomRoster = Array.isArray(cls?.students)
+                ? cls.students.map((s, idx) => ({
+                    key: s.user_id || s.email || s.name || `stu_${idx}`,
+                    user_id: s.user_id || '',
+                    name: s.name || s.nickname || `นักเรียน ${idx + 1}`,
+                    nickname: s.nickname || s.name || '',
+                    image: s.image || s.avatar_url || ''
+                }))
+                : [];
+            if (lobbyData) {
+                lobbyData.quiz_settings = currentQuiz.settings;
+                saveLocalLobby(lobbyData);
+                syncLobbySettingsToSupabase();
+            }
+        }
     }
 
     updateClassroomBadgeUI();

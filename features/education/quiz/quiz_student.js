@@ -1,4 +1,4 @@
-﻿/**
+/**
  * ====================================================
  * 🎯 Gyver Quiz - Student Live Exam Controller
  * ====================================================
@@ -1558,6 +1558,56 @@ async function submitLiveExamAnswers() {
                     answers: studentExamResult.questionResults
                 });
             } catch (ignoreErr) {}
+
+            // 🏫 บันทึกคะแนนลงงานมอบหมายในห้องเรียน (classrooms.assignments) อัตโนมัติทันที
+            try {
+                const clsId = currentLobby?.quiz_settings?.classroomId;
+                const assignId = currentLobby?.quiz_settings?.assignId;
+                if (clsId && assignId) {
+                    const { data: cData } = await window.supabaseClient
+                        .from('classrooms')
+                        .select('id, assignments, students')
+                        .eq('id', clsId)
+                        .single();
+
+                    if (cData && Array.isArray(cData.assignments)) {
+                        const targetAssign = cData.assignments.find(a => a.id === assignId);
+                        if (targetAssign) {
+                            if (!targetAssign.submissions) targetAssign.submissions = {};
+                            const matchedStudent = (Array.isArray(cData.students) ? cData.students : []).find(s =>
+                                (studentProfile.rosterKey && (s.user_id === studentProfile.rosterKey || s.email === studentProfile.rosterKey || s.name === studentProfile.rosterKey)) ||
+                                (s.name && s.name.trim().toLowerCase() === String(studentProfile.name || '').trim().toLowerCase())
+                            );
+                            const sKey = matchedStudent?.name || studentProfile.name || studentProfile.rosterKey;
+                            const maxPts = Number(targetAssign.points) || totalPoints || 10;
+                            const scaled = totalPoints > 0
+                                ? Math.round((earnedPoints / totalPoints) * maxPts * 10) / 10
+                                : earnedPoints;
+
+                            targetAssign.submissions[sKey] = {
+                                score: scaled,
+                                raw_score: earnedPoints,
+                                raw_total: totalPoints,
+                                percentage: percent,
+                                is_passed: isPassed,
+                                submitted_at: studentExamResult.submittedAt,
+                                note: `สอบสด Gyver Quiz ได้ ${earnedPoints}/${totalPoints} คะแนน (${percent}%)`
+                            };
+
+                            await window.supabaseClient
+                                .from('classrooms')
+                                .update({ assignments: cData.assignments })
+                                .eq('id', clsId);
+
+                            try {
+                                localStorage.setItem(`gyver_assignments_${clsId}`, JSON.stringify(cData.assignments));
+                            } catch (_) {}
+                        }
+                    }
+                }
+            } catch (clsSyncErr) {
+                console.warn('Classroom live score sync error:', clsSyncErr);
+            }
         } catch (e) {}
     }
 

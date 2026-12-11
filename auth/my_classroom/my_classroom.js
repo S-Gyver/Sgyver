@@ -1,4 +1,4 @@
-﻿/**
+/**
  * ====================================================
  * 🏫 Gyver My Classroom (ห้องเรียนของฉัน) - Main Logic
  * ====================================================
@@ -4176,6 +4176,7 @@ async function handleSaveQuizAssignment(e) {
 
     let assignments = getSharedCourseAssignments();
     const isEditing = !!editingAssignmentId;
+    let createdAssignmentId = null;
 
     if (isEditing) {
         const target = assignments.find(a => a.id === editingAssignmentId);
@@ -4190,8 +4191,9 @@ async function handleSaveQuizAssignment(e) {
             target.updated_at = new Date().toISOString();
         }
     } else {
+        createdAssignmentId = 'quiz_' + Date.now();
         const newAssignment = {
-            id: 'quiz_' + Date.now(),
+            id: createdAssignmentId,
             type: 'quiz',
             quiz_id: quiz.id,
             quiz_title: quiz.title,
@@ -4211,17 +4213,22 @@ async function handleSaveQuizAssignment(e) {
 
     try {
         await saveSharedCourseAssignments(assignments);
-        if (isEditing) {
-            showToast('success', 'บันทึกการแก้ไขแบบทดสอบสำเร็จ!', `อัปเดตข้อมูลการสอบ "${title}" เรียบร้อยแล้ว`);
-        } else {
-            showToast('success', 'สั่งสอบสำเร็จ!', `มอบหมายแบบทดสอบ "${title}" ให้นักเรียนทุกห้องในรายวิชานี้เรียบร้อย`);
-        }
         editingAssignmentId = null;
         editingAssignmentType = null;
         document.getElementById('form-assign-quiz')?.reset();
         document.getElementById('assign-quiz-info-card')?.classList.add('d-none');
         bootstrap.Modal.getInstance(document.getElementById('assignQuizModal'))?.hide();
-        loadAssignments();
+
+        if (isEditing) {
+            showToast('success', 'บันทึกการแก้ไขแบบทดสอบสำเร็จ!', `อัปเดตข้อมูลการสอบ "${title}" เรียบร้อยแล้ว`);
+            loadAssignments();
+        } else {
+            showToast('success', 'สั่งสอบสำเร็จ!', `กำลังเปิดหน้าห้องสอบสดสำหรับ "${title}"...`);
+            const lobbyUrl = `../../features/education/quiz/quiz_lobby.html?quizId=${encodeURIComponent(quiz.id)}&classId=${encodeURIComponent(activeClassroom.id)}&assignId=${encodeURIComponent(createdAssignmentId)}`;
+            setTimeout(() => {
+                window.location.href = lobbyUrl;
+            }, 350);
+        }
     } catch (err) {
         console.warn("Save quiz assignment error:", err);
         showToast('error', 'เกิดข้อผิดพลาด', err?.message || 'ไม่สามารถบันทึกได้');
