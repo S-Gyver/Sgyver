@@ -39,7 +39,14 @@ window.supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
             const raw = localStorage.getItem(OFFLINE_SESSION_KEY);
             if (!raw) return null;
             const parsed = JSON.parse(raw);
-            if (parsed && parsed.user && parsed.user.id) return parsed;
+            if (parsed && parsed.user && parsed.user.id) {
+                // อัปเกรด token เก่าที่เป็น string ปลอมให้ใช้ SUPABASE_KEY (valid anon JWT) เพื่อไม่ให้ PostgREST ตีกลับ 401
+                if (!parsed.access_token || String(parsed.access_token).startsWith('gyver-offline-token-')) {
+                    parsed.access_token = SUPABASE_KEY;
+                    try { localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify(parsed)); } catch (_) {}
+                }
+                return parsed;
+            }
         } catch (_) {}
         return null;
     }
@@ -73,7 +80,7 @@ window.supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
         const userId = customProfile?.id || (isOwnerSD ? '00000000-0000-0000-0000-000000000001' : generateDeterministicUUID(email.toLowerCase()));
 
         const session = {
-            access_token: 'gyver-offline-token-' + Date.now(),
+            access_token: SUPABASE_KEY,
             token_type: 'bearer',
             expires_in: 86400 * 30,
             expires_at: Math.floor(Date.now() / 1000) + 86400 * 30,
