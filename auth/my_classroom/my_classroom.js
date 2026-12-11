@@ -5486,13 +5486,32 @@ function openImportAssignmentModal() {
     if (modalEl) new bootstrap.Modal(modalEl).show();
 }
 
-function executeImportAssignment() {
+async function executeImportAssignment() {
     if (!activeClassroom) return;
     const select = document.getElementById('import-assignment-select');
     const assignId = select?.value;
     if (!assignId) return;
 
     const term = document.querySelector('input[name="import-assign-term"]:checked')?.value || 'midterm';
+
+    // ดึงข้อมูล assignments ล่าสุดจาก Supabase ก่อน เพื่อไม่ให้พลาดคะแนนสอบสดที่เพิ่งส่งเข้ามา
+    if (typeof supabaseClient !== 'undefined' && supabaseClient && activeClassroom.id && !String(activeClassroom.id).startsWith('local_')) {
+        try {
+            const { data: freshClass } = await supabaseClient
+                .from('classrooms')
+                .select('assignments')
+                .eq('id', activeClassroom.id)
+                .single();
+            if (freshClass && Array.isArray(freshClass.assignments)) {
+                activeClassroom.assignments = freshClass.assignments;
+                try {
+                    localStorage.setItem(`gyver_assignments_${activeClassroom.id}`, JSON.stringify(freshClass.assignments));
+                } catch (_) {}
+            }
+        } catch (e) {
+            console.warn('Refresh assignments before gradebook import skipped:', e);
+        }
+    }
 
     const assignments = Array.isArray(activeClassroom.assignments) ? activeClassroom.assignments : [];
     const target = assignments.find(a => a.id === assignId);
@@ -5504,30 +5523,42 @@ function executeImportAssignment() {
 
     // เพิ่มคอลัมน์ใหม่สำหรับการบ้านนี้
     const colId = 'assign_' + target.id;
+    const colMax = Number(target.points || target.max_score) || 10;
     const existingCol = activeClassroom.gradebook.columns.find(c => c.id === colId);
 
     if (!existingCol) {
         activeClassroom.gradebook.columns.push({
             id: colId,
             title: target.title.slice(0, 15),
-            max: Number(target.max_score) || 10,
+            max: colMax,
             term: term
         });
     } else {
         existingCol.term = term;
+        existingCol.max = colMax;
     }
 
-    // ถ่ายโอนคะแนน
+    // ถ่ายโอนคะแนน (จับคู่ทั้ง user_id, name, nickname, email เพื่อลงถูกแถวใน ปพ.5 เสมอ)
     const submissions = target.submissions || {};
+    const classStudents = Array.isArray(activeClassroom.students) ? activeClassroom.students : [];
     let importedCount = 0;
 
-    Object.keys(submissions).forEach(studentKey => {
-        const sub = submissions[studentKey];
+    Object.keys(submissions).forEach(subKey => {
+        const sub = submissions[subKey];
         if (sub && sub.score !== undefined && sub.score !== null) {
-            if (!activeClassroom.gradebook.scores[studentKey]) {
-                activeClassroom.gradebook.scores[studentKey] = {};
+            const normKey = String(subKey || '').trim().toLowerCase();
+            const matchedStu = classStudents.find(s =>
+                (s.user_id && String(s.user_id).trim().toLowerCase() === normKey) ||
+                (s.name && String(s.name).trim().toLowerCase() === normKey) ||
+                (s.nickname && String(s.nickname).trim().toLowerCase() === normKey) ||
+                (s.email && String(s.email).trim().toLowerCase() === normKey)
+            );
+            const gbKey = matchedStu ? (matchedStu.user_id || matchedStu.name) : subKey;
+
+            if (!activeClassroom.gradebook.scores[gbKey]) {
+                activeClassroom.gradebook.scores[gbKey] = {};
             }
-            activeClassroom.gradebook.scores[studentKey][colId] = Number(sub.score);
+            activeClassroom.gradebook.scores[gbKey][colId] = Number(sub.score);
             importedCount++;
         }
     });

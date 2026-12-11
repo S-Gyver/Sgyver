@@ -1578,7 +1578,7 @@ async function submitLiveExamAnswers() {
                                 (studentProfile.rosterKey && (s.user_id === studentProfile.rosterKey || s.email === studentProfile.rosterKey || s.name === studentProfile.rosterKey)) ||
                                 (s.name && s.name.trim().toLowerCase() === String(studentProfile.name || '').trim().toLowerCase())
                             );
-                            const sKey = matchedStudent?.name || studentProfile.name || studentProfile.rosterKey;
+                            const sKey = matchedStudent?.user_id || matchedStudent?.name || studentProfile.rosterKey || studentProfile.name;
                             const maxPts = Number(targetAssign.points) || totalPoints || 10;
                             const scaled = totalPoints > 0
                                 ? Math.round((earnedPoints / totalPoints) * maxPts * 10) / 10
