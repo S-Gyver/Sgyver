@@ -92,7 +92,10 @@ function parseUrlParams() {
  * 🗄️ Storage Engine (Supabase + LocalStorage Fallback)
  */
 async function initQuizStorage() {
-    quizzesList = getLocalQuizzes();
+    const localList = getLocalQuizzes();
+    quizzesList = [...localList];
+
+    let remoteData = null;
 
     if (window.supabaseClient && isSupabaseTableAvailable) {
         try {
@@ -102,30 +105,58 @@ async function initQuizStorage() {
                 .order('created_at', { ascending: false })
                 .limit(50);
 
-            if (error) {
-                isSupabaseTableAvailable = false;
-                console.info('ℹ️ Operating Quiz engine on LocalStorage.');
-            } else if (data) {
-                quizzesList = data.map(item => ({
-                    id: item.id,
-                    title: item.title,
-                    description: item.description,
-                    questions: Array.isArray(item.schema) ? item.schema : (item.schema?.questions || []),
-                    variants: item.schema?.variants || [],
-                    settings: item.schema?.settings || {
-                        passingScore: 70,
-                        timeLimit: 15,
-                        certEnabled: true,
-                        showAnswers: true
-                    },
-                    createdAt: item.created_at,
-                    updatedAt: item.updated_at
-                }));
-                saveLocalQuizzes(quizzesList);
+            if (!error && Array.isArray(data)) {
+                remoteData = data;
+            }
+        } catch (e) {
+            console.warn('Supabase client quiz fetch failed, trying anon fallback', e);
+        }
+    }
+
+    // Fallback: if authenticated session JWT is stale, fetch public gyver_quizzes via anon key
+    if (!remoteData && window.SUPABASE_URL && window.SUPABASE_KEY) {
+        try {
+            const res = await fetch(
+                `${window.SUPABASE_URL}/rest/v1/gyver_quizzes?select=id,title,description,schema,created_at,updated_at&order=created_at.desc&limit=50`,
+                {
+                    headers: {
+                        apikey: window.SUPABASE_KEY,
+                        Authorization: `Bearer ${window.SUPABASE_KEY}`
+                    }
+                }
+            );
+            if (res.ok) {
+                const parsed = await res.json();
+                if (Array.isArray(parsed)) remoteData = parsed;
             }
         } catch (e) {
             isSupabaseTableAvailable = false;
+            console.info('ℹ️ Operating Quiz engine on LocalStorage.');
         }
+    }
+
+    if (Array.isArray(remoteData)) {
+        const mappedRemote = remoteData.map(item => ({
+            id: item.id,
+            title: item.title,
+            description: item.description,
+            questions: Array.isArray(item.schema) ? item.schema : (item.schema?.questions || []),
+            variants: item.schema?.variants || [],
+            settings: item.schema?.settings || {
+                passingScore: 70,
+                timeLimit: 15,
+                certEnabled: true,
+                showAnswers: true
+            },
+            createdAt: item.created_at,
+            updatedAt: item.updated_at
+        }));
+
+        // Merge Supabase quizzes with local-only quizzes (never wipe existing local quizzes)
+        const remoteIds = new Set(mappedRemote.map(q => q.id));
+        const localOnly = localList.filter(q => q && q.id && !remoteIds.has(q.id));
+        quizzesList = [...mappedRemote, ...localOnly];
+        saveLocalQuizzes(quizzesList);
     }
 
     // Auto-seed Python 20 exam if not present
